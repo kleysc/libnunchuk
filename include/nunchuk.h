@@ -1691,6 +1691,9 @@ class NUNCHUK_EXPORT Nunchuk {
   virtual bool UpdateTransactionSchedule(const std::string& wallet_id,
                                          const std::string& tx_id,
                                          time_t broadcast_ts) = 0;
+  virtual bool SetTransactionBtcPrice(const std::string& wallet_id,
+                                      const std::string& tx_id,
+                                      double btc_usd_price) = 0;
   virtual bool ExportHealthCheckMessage(const std::string& message,
                                         const std::string& file_path) = 0;
   virtual std::string ImportHealthCheckSignature(
