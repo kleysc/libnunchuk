@@ -1348,6 +1348,14 @@ bool NunchukStorage::UpdateTransactionSchedule(Chain chain,
   return GetWalletDb(chain, wallet_id).UpdateTransactionSchedule(tx_id, value);
 }
 
+bool NunchukStorage::SetTransactionBtcPrice(Chain chain,
+                                            const std::string& wallet_id,
+                                            const std::string& tx_id,
+                                            double btc_usd_price) {
+  std::unique_lock<std::shared_mutex> lock(access_);
+  return GetWalletDb(chain, wallet_id).SetTransactionBtcPrice(tx_id, btc_usd_price);
+}
+
 bool NunchukStorage::DeleteTransaction(Chain chain,
                                        const std::string& wallet_id,
                                        const std::string& tx_id) {
