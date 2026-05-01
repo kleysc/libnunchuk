@@ -288,6 +288,9 @@ class NunchukImpl : public Nunchuk {
   bool UpdateTransactionSchedule(const std::string& wallet_id,
                                  const std::string& tx_id,
                                  time_t broadcast_ts) override;
+  bool SetTransactionBtcPrice(const std::string& wallet_id,
+                              const std::string& tx_id,
+                              double btc_usd_price) override;
   bool ExportHealthCheckMessage(const std::string& message,
                                 const std::string& file_path) override;
   std::string ImportHealthCheckSignature(const std::string& file_path) override;
