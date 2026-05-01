@@ -749,6 +749,33 @@ bool NunchukWalletDb::UpdateTransactionSchedule(const std::string& tx_id,
   return updated;
 }
 
+bool NunchukWalletDb::SetTransactionBtcPrice(const std::string& tx_id,
+                                             double btc_usd_price) {
+  sqlite3_stmt* select_stmt;
+  std::string select_sql = "SELECT EXTRA FROM VTX WHERE ID = ?;";
+  sqlite3_prepare_v2(db_, select_sql.c_str(), -1, &select_stmt, NULL);
+  sqlite3_bind_text(select_stmt, 1, tx_id.c_str(), tx_id.size(), NULL);
+  sqlite3_step(select_stmt);
+  bool updated = false;
+  if (sqlite3_column_text(select_stmt, 0)) {
+    std::string extra = std::string((char*)sqlite3_column_text(select_stmt, 0));
+    json extra_json = extra.empty() ? json{} : json::parse(extra);
+    extra_json["btc_usd_price"] = btc_usd_price;
+    extra = extra_json.dump();
+
+    sqlite3_stmt* update_stmt;
+    std::string update_sql = "UPDATE VTX SET EXTRA = ?1 WHERE ID = ?2;";
+    sqlite3_prepare_v2(db_, update_sql.c_str(), -1, &update_stmt, NULL);
+    sqlite3_bind_text(update_stmt, 1, extra.c_str(), extra.size(), NULL);
+    sqlite3_bind_text(update_stmt, 2, tx_id.c_str(), tx_id.size(), NULL);
+    sqlite3_step(update_stmt);
+    SQLCHECK(sqlite3_finalize(update_stmt));
+    updated = true;
+  }
+  SQLCHECK(sqlite3_finalize(select_stmt));
+  return updated;
+}
+
 Transaction NunchukWalletDb::CreatePsbt(
     const std::string& psbt, Amount fee, const std::string& memo,
     int change_pos, const std::map<std::string, Amount>& outputs,
