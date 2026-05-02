@@ -879,6 +879,7 @@ class Transaction {
   time_t get_schedule_time() const;
   int get_vsize() const;
   uint32_t get_lock_time() const;
+  double get_btc_usd_price() const;
 
   void set_txid(const std::string& value);
   void set_height(int value);
@@ -909,6 +910,7 @@ class Transaction {
   void set_schedule_time(time_t value);
   void set_vsize(int value);
   void set_lock_time(uint32_t value);
+  void set_btc_usd_price(double value);
 
  private:
   std::string txid_;
@@ -940,6 +942,7 @@ class Transaction {
   time_t schedule_time_;
   int vsize_;
   uint32_t lock_time_;
+  double btc_usd_price_ = 0.0;
 };
 
 class TapsignerStatus {

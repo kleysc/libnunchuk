@@ -116,5 +116,7 @@ void Transaction::set_reject_msg(const std::string& value) {
 void Transaction::set_schedule_time(time_t value) { schedule_time_ = value; }
 void Transaction::set_vsize(int value) { vsize_ = value; }
 void Transaction::set_lock_time(uint32_t value) { lock_time_ = value; }
+double Transaction::get_btc_usd_price() const { return btc_usd_price_; }
+void Transaction::set_btc_usd_price(double value) { btc_usd_price_ = value; }
 
 }  // namespace nunchuk
