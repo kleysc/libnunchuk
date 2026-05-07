@@ -1252,18 +1252,25 @@ Transaction NunchukImpl::CreateTransaction(
                   "relay fee. Please increase the fee rate.",
                   fee, origin_fee));
   }
-  // Embed memo in PSBT global unknown records so it travels with the PSBT
-  // between signers. Key prefix: 0xFC (proprietary) + "nunchuk" + "memo"
+  // Embed memo as a BIP-174 proprietary record so it travels with the PSBT
+  // between signers. Identifier "nunchuk", subtype 0 = memo.
   if (!memo.empty()) {
     PartiallySignedTransaction psbt_obj = DecodePsbt(psbt);
-    std::vector<unsigned char> memo_key = {0xFC};
-    const std::string prefix = "nunchuk";
-    memo_key.insert(memo_key.end(), prefix.begin(), prefix.end());
-    memo_key.push_back(0x6D); // 'm'
-    memo_key.push_back(0x65); // 'e'
-    memo_key.push_back(0x6D); // 'm'
-    memo_key.push_back(0x6F); // 'o'
-    psbt_obj.unknown[memo_key] = std::vector<unsigned char>(memo.begin(), memo.end());
+
+    PSBTProprietary prop;
+    prop.identifier = {'n', 'u', 'n', 'c', 'h', 'u', 'k'};
+    prop.subtype = 0;
+    prop.value = std::vector<unsigned char>(memo.begin(), memo.end());
+
+    // Build wire-format key: 0xFC || <compactsize len> identifier || <compactsize subtype>
+    DataStream key_stream{};
+    key_stream << CompactSizeWriter(PSBT_GLOBAL_PROPRIETARY);
+    key_stream << prop.identifier;
+    key_stream << CompactSizeWriter(prop.subtype);
+    prop.key.assign(UCharCast(key_stream.data()),
+                    UCharCast(key_stream.data()) + key_stream.size());
+
+    psbt_obj.m_proprietary.insert(prop);
     psbt = EncodePsbt(psbt_obj);
   }
   auto rs = storage_->CreatePsbt(chain_, wallet_id, psbt, fee, memo, change_pos,
@@ -1316,20 +1323,16 @@ Transaction NunchukImpl::ImportPsbt(const std::string& wallet_id,
 
   std::string tx_id = GetTxIdFromPsbt(psbt);
 
-  // Extract memo embedded in PSBT global unknown records (if present)
+  // Extract memo embedded as a BIP-174 proprietary record (identifier
+  // "nunchuk", subtype 0). Returns empty string if not present or on parse error.
   auto ExtractMemoFromPsbt = [](const std::string& raw_psbt) -> std::string {
     try {
       PartiallySignedTransaction psbt_obj = DecodePsbt(raw_psbt);
-      std::vector<unsigned char> memo_key = {0xFC};
-      const std::string prefix = "nunchuk";
-      memo_key.insert(memo_key.end(), prefix.begin(), prefix.end());
-      memo_key.push_back(0x6D);
-      memo_key.push_back(0x65);
-      memo_key.push_back(0x6D);
-      memo_key.push_back(0x6F);
-      auto it = psbt_obj.unknown.find(memo_key);
-      if (it != psbt_obj.unknown.end()) {
-        return std::string(it->second.begin(), it->second.end());
+      const std::vector<unsigned char> kNunchukId = {'n', 'u', 'n', 'c', 'h', 'u', 'k'};
+      for (const auto& prop : psbt_obj.m_proprietary) {
+        if (prop.subtype == 0 && prop.identifier == kNunchukId) {
+          return std::string(prop.value.begin(), prop.value.end());
+        }
       }
     } catch (...) {}
     return "";
