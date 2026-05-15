@@ -23,6 +23,7 @@
 #include <utils/loguru.hpp>
 #include <utils/secretbox.h>
 #include <utils/stringutils.hpp>
+#include <set>
 
 using json = nlohmann::json;
 
@@ -256,6 +257,40 @@ void NunchukImpl::EnableGroupWallet(const std::string& osName,
       auto wallet = storage_->GetWallet(chain_, walletId, false, false);
       group_service_.SetupKey(wallet);
     } catch (...) {
+    }
+  }
+
+  // Auto-heal: scan local wallets that were never registered with the Group
+  // service (e.g. arrived via a remote-sync path that skipped enrolment) and
+  // enrol them now if the server recognises them as group wallets. Without
+  // this, in-wallet chat would fail with WALLET_NOT_FOUND (-7002) on a freshly
+  // installed client where a multisig already exists for the user's account.
+  {
+    std::set<std::string> enrolled(walletIds.begin(), walletIds.end());
+    auto allWallets = storage_->ListWallets(chain_);
+    LOG_F(INFO, "[group-autoheal] enrolled=%zu total_local=%zu",
+          enrolled.size(), allWallets.size());
+    for (auto&& walletId : allWallets) {
+      if (enrolled.count(walletId)) {
+        LOG_F(INFO, "[group-autoheal] skip %s (already enrolled)",
+              walletId.c_str());
+        continue;
+      }
+      try {
+        LOG_F(INFO, "[group-autoheal] trying RecoverGroupWallet(%s)",
+              walletId.c_str());
+        RecoverGroupWallet(walletId);
+        LOG_F(INFO, "[group-autoheal] %s enrolled OK", walletId.c_str());
+      } catch (const BaseException& e) {
+        LOG_F(WARNING, "[group-autoheal] %s failed: code=%d what=%s",
+              walletId.c_str(), e.code(), e.what());
+      } catch (const std::exception& e) {
+        LOG_F(WARNING, "[group-autoheal] %s std::exception: %s",
+              walletId.c_str(), e.what());
+      } catch (...) {
+        LOG_F(WARNING, "[group-autoheal] %s unknown exception",
+              walletId.c_str());
+      }
     }
   }
 
