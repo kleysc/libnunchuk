@@ -1285,12 +1285,38 @@ Transaction NunchukImpl::ImportPsbt(const std::string& wallet_id,
   };
   std::string embedded_memo = ExtractMemoFromPsbt(psbt);
 
+  // Extract BTC/USD price (subtype 1, decimal-string encoded). Returns 0.0 if
+  // not present or on parse error.
+  auto ExtractBtcPriceFromPsbt = [](const std::string& raw_psbt) -> double {
+    try {
+      PartiallySignedTransaction psbt_obj = DecodePsbt(raw_psbt);
+      const std::vector<unsigned char> kNunchukId = {'n', 'u', 'n', 'c', 'h', 'u', 'k'};
+      for (const auto& prop : psbt_obj.m_proprietary) {
+        if (prop.subtype == 1 && prop.identifier == kNunchukId) {
+          std::string s(prop.value.begin(), prop.value.end());
+          std::istringstream iss(s);
+          iss.imbue(std::locale::classic());
+          double v = 0.0;
+          iss >> v;
+          if (!iss.fail() && v > 0.0) return v;
+        }
+      }
+    } catch (...) {}
+    return 0.0;
+  };
+  double embedded_btc_price = ExtractBtcPriceFromPsbt(psbt);
+
   try {
     auto tx = storage_->GetTransaction(chain_, wallet_id, tx_id);
     if (tx.get_status() != TransactionStatus::PENDING_SIGNATURES) return tx;
     // Apply embedded memo if local memo is empty
     if (!embedded_memo.empty() && tx.get_memo().empty()) {
       storage_->UpdateTransactionMemo(chain_, wallet_id, tx_id, embedded_memo);
+    }
+    // Apply embedded BTC/USD price if we don't already have one for this tx
+    if (embedded_btc_price > 0.0 && tx.get_btc_usd_price() <= 0.0) {
+      storage_->SetTransactionBtcPrice(chain_, wallet_id, tx_id,
+                                       embedded_btc_price);
     }
     std::string existed_psbt = tx.get_psbt();
     std::string combined_psbt =
@@ -1314,6 +1340,11 @@ Transaction NunchukImpl::ImportPsbt(const std::string& wallet_id,
     // Apply embedded memo on first import of this PSBT on this device
     if (!embedded_memo.empty()) {
       storage_->UpdateTransactionMemo(chain_, wallet_id, tx_id, embedded_memo);
+    }
+    // Apply embedded BTC/USD price on first import of this PSBT on this device
+    if (embedded_btc_price > 0.0) {
+      storage_->SetTransactionBtcPrice(chain_, wallet_id, tx_id,
+                                       embedded_btc_price);
     }
     storage_listener_();
     if (group_wallet_enable_ && group_service_.HasWallet(wallet_id) &&
@@ -1845,7 +1876,65 @@ bool NunchukImpl::UpdateTransactionSchedule(const std::string& wallet_id,
 bool NunchukImpl::SetTransactionBtcPrice(const std::string& wallet_id,
                                          const std::string& tx_id,
                                          double btc_usd_price) {
-  return storage_->SetTransactionBtcPrice(chain_, wallet_id, tx_id, btc_usd_price);
+  bool stored = storage_->SetTransactionBtcPrice(chain_, wallet_id, tx_id,
+                                                 btc_usd_price);
+  // Also embed the price inside the PSBT as a BIP-174 proprietary record so it
+  // travels with the transaction to other signers. Identifier "nunchuk",
+  // subtype 1 = btc_usd_price (decimal string, e.g. "67234.50"). Mirrors the
+  // memo embedding (subtype 0).
+  try {
+    std::string psbt = storage_->GetPsbt(chain_, wallet_id, tx_id);
+    if (psbt.empty()) return stored;
+    PartiallySignedTransaction psbt_obj = DecodePsbt(psbt);
+
+    const std::vector<unsigned char> kNunchukId = {'n', 'u', 'n', 'c', 'h', 'u',
+                                                   'k'};
+    // Drop any pre-existing btc_price record so we don't accumulate stale
+    // values when the price is updated for the same tx.
+    for (auto it = psbt_obj.m_proprietary.begin();
+         it != psbt_obj.m_proprietary.end();) {
+      if (it->subtype == 1 && it->identifier == kNunchukId) {
+        it = psbt_obj.m_proprietary.erase(it);
+      } else {
+        ++it;
+      }
+    }
+
+    PSBTProprietary prop;
+    prop.identifier = kNunchukId;
+    prop.subtype = 1;
+    std::ostringstream oss;
+    oss.imbue(std::locale::classic());
+    oss << std::fixed << std::setprecision(8) << btc_usd_price;
+    std::string s = oss.str();
+    prop.value = std::vector<unsigned char>(s.begin(), s.end());
+
+    DataStream key_stream{};
+    key_stream << CompactSizeWriter(PSBT_GLOBAL_PROPRIETARY);
+    key_stream << prop.identifier;
+    key_stream << CompactSizeWriter(prop.subtype);
+    prop.key.assign(UCharCast(key_stream.data()),
+                    UCharCast(key_stream.data()) + key_stream.size());
+
+    psbt_obj.m_proprietary.insert(prop);
+    std::string updated_psbt = EncodePsbt(psbt_obj);
+    if (updated_psbt != psbt) {
+      storage_->UpdatePsbt(chain_, wallet_id, updated_psbt);
+      storage_listener_();
+      if (group_wallet_enable_ && group_service_.HasWallet(wallet_id)) {
+        try {
+          group_service_.UpdateTransaction(wallet_id, tx_id, updated_psbt);
+        } catch (const std::exception& e) {
+          LOG_F(WARNING, "[btc-share] group broadcast failed: %s", e.what());
+        }
+      }
+    }
+  } catch (const std::exception& e) {
+    LOG_F(WARNING, "[btc-share] embed price failed: %s", e.what());
+  } catch (...) {
+    LOG_F(WARNING, "[btc-share] embed price failed: unknown exception");
+  }
+  return stored;
 }
 
 void NunchukImpl::CacheMasterSignerXPub(const std::string& mastersigner_id,
