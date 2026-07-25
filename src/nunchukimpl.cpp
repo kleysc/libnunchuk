@@ -22,6 +22,7 @@
 #include <key_io.h>
 #include <validation.h>
 #include <algorithm>
+#include <ctime>
 #include <iomanip>
 #include <sstream>
 #include "bbqr/bbqr.hpp"
@@ -1063,12 +1064,72 @@ bool NunchukImpl::ExportTransactionHistory(const std::string& wallet_id,
               return std::make_pair(lhs.get_status(), lhs.get_height()) <
                      std::make_pair(rhs.get_status(), rhs.get_height());
             });
-  value << "txid,fee,amount,height,memo,btc_usd_price" << std::endl;
+  // Convert a sat amount to its fiat value using the per-tx snapshot price.
+  // Empty string when no price was captured, to avoid a misleading "0.00".
+  auto format_usd = [](double sats, double price) -> std::string {
+    if (price <= 0.0) return "";
+    std::ostringstream oss;
+    oss.imbue(std::locale::classic());
+    oss << std::fixed << std::setprecision(2) << (sats / 1e8 * price);
+    return oss.str();
+  };
+  // Join recipient addresses (user outputs for sends, receive outputs for
+  // incoming) with ';' so a tx with multiple destinations stays on one row.
+  auto join_addresses = [](const std::vector<TxOutput>& outs) -> std::string {
+    std::string s;
+    for (const auto& o : outs) {
+      if (!s.empty()) s += ";";
+      s += o.first;
+    }
+    return s;
+  };
+  // Block timestamp as local-time "YYYY-MM-DD HH:MM:SS" (matches the app's UI,
+  // which renders blocktime in local time). Empty when the tx has no block yet
+  // (pending), mirroring the UI's "--/--/----" placeholder.
+  auto format_date = [](time_t t) -> std::string {
+    if (t <= 0) return "";
+    std::tm tm_buf{};
+    localtime_r(&t, &tm_buf);
+    char buf[20];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf);
+    return std::string(buf);
+  };
+  // Human-readable label for the on-chain/signing state of a transaction.
+  auto status_str = [](TransactionStatus status) -> std::string {
+    switch (status) {
+      case TransactionStatus::PENDING_SIGNATURES:
+        return "Pending signatures";
+      case TransactionStatus::READY_TO_BROADCAST:
+        return "Ready to broadcast";
+      case TransactionStatus::NETWORK_REJECTED:
+        return "Network rejected";
+      case TransactionStatus::PENDING_CONFIRMATION:
+        return "Pending confirmation";
+      case TransactionStatus::REPLACED:
+        return "Replaced";
+      case TransactionStatus::CONFIRMED:
+        return "Confirmed";
+      case TransactionStatus::PENDING_NONCE:
+        return "Pending nonce";
+      case TransactionStatus::DELETED:
+        return "Deleted";
+    }
+    return "";
+  };
+  value << "txid,status,date,fee,fee_usd,amount,amount_usd,address,height,memo,"
+           "btc_usd_price"
+        << std::endl;
   for (auto&& tx : txs) {
-    value << tx.get_txid() << "," << tx.get_fee() << ","
-          << ((tx.is_receive() ? 1 : -1) * tx.get_sub_amount()) << ","
-          << tx.get_height() << "," << quoted(tx.get_memo()) << ","
-          << tx.get_btc_usd_price() << std::endl;
+    double price = tx.get_btc_usd_price();
+    Amount signed_amount = (tx.is_receive() ? 1 : -1) * tx.get_sub_amount();
+    std::string address = join_addresses(tx.get_user_outputs());
+    if (address.empty()) address = join_addresses(tx.get_receive_outputs());
+    value << tx.get_txid() << "," << status_str(tx.get_status()) << ","
+          << format_date(tx.get_blocktime()) << "," << tx.get_fee() << ","
+          << format_usd(tx.get_fee(), price) << "," << signed_amount << ","
+          << format_usd(signed_amount, price) << "," << quoted(address) << ","
+          << tx.get_height() << "," << quoted(tx.get_memo()) << "," << price
+          << std::endl;
   }
   return storage_->WriteFile(file_path, value.str());
 }
