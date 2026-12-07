@@ -1238,6 +1238,27 @@ Transaction NunchukImpl::CreateTransaction(
                   "relay fee. Please increase the fee rate.",
                   fee, origin_fee));
   }
+  // Embed memo as a BIP-174 proprietary record so it travels with the PSBT
+  // between signers. Identifier "nunchuk", subtype 0 = memo.
+  if (!memo.empty()) {
+    PartiallySignedTransaction psbt_obj = DecodePsbt(psbt);
+
+    PSBTProprietary prop;
+    prop.identifier = {'n', 'u', 'n', 'c', 'h', 'u', 'k'};
+    prop.subtype = 0;
+    prop.value = std::vector<unsigned char>(memo.begin(), memo.end());
+
+    // Build wire-format key: 0xFC || <compactsize len> identifier || <compactsize subtype>
+    DataStream key_stream{};
+    key_stream << CompactSizeWriter(PSBT_GLOBAL_PROPRIETARY);
+    key_stream << prop.identifier;
+    key_stream << CompactSizeWriter(prop.subtype);
+    prop.key.assign(UCharCast(key_stream.data()),
+                    UCharCast(key_stream.data()) + key_stream.size());
+
+    psbt_obj.m_proprietary.insert(prop);
+    psbt = EncodePsbt(psbt_obj);
+  }
   auto rs = storage_->CreatePsbt(chain_, wallet_id, psbt, fee, memo, change_pos,
                                  outputs, fee_rate, subtract_fee_from_amount,
                                  replace_txid);
@@ -1287,9 +1308,30 @@ Transaction NunchukImpl::ImportPsbt(const std::string& wallet_id,
   }
 
   std::string tx_id = GetTxIdFromPsbt(psbt);
+
+  // Extract memo embedded as a BIP-174 proprietary record (identifier
+  // "nunchuk", subtype 0). Returns empty string if not present or on parse error.
+  auto ExtractMemoFromPsbt = [](const std::string& raw_psbt) -> std::string {
+    try {
+      PartiallySignedTransaction psbt_obj = DecodePsbt(raw_psbt);
+      const std::vector<unsigned char> kNunchukId = {'n', 'u', 'n', 'c', 'h', 'u', 'k'};
+      for (const auto& prop : psbt_obj.m_proprietary) {
+        if (prop.subtype == 0 && prop.identifier == kNunchukId) {
+          return std::string(prop.value.begin(), prop.value.end());
+        }
+      }
+    } catch (...) {}
+    return "";
+  };
+  std::string embedded_memo = ExtractMemoFromPsbt(psbt);
+
   try {
     auto tx = storage_->GetTransaction(chain_, wallet_id, tx_id);
     if (tx.get_status() != TransactionStatus::PENDING_SIGNATURES) return tx;
+    // Apply embedded memo if local memo is empty
+    if (!embedded_memo.empty() && tx.get_memo().empty()) {
+      storage_->UpdateTransactionMemo(chain_, wallet_id, tx_id, embedded_memo);
+    }
     std::string existed_psbt = tx.get_psbt();
     std::string combined_psbt =
         CoreUtils::getInstance().CombinePsbt({psbt, existed_psbt});
@@ -1309,6 +1351,11 @@ Transaction NunchukImpl::ImportPsbt(const std::string& wallet_id,
   } catch (StorageException& se) {
     if (se.code() != StorageException::TX_NOT_FOUND) throw;
     auto rs = storage_->CreatePsbt(chain_, wallet_id, psbt);
+    // Apply embedded memo on first import of this PSBT on this device
+    if (!embedded_memo.empty()) {
+      storage_->UpdateTransactionMemo(chain_, wallet_id, tx_id, embedded_memo);
+      rs.set_memo(embedded_memo);
+    }
     storage_listener_();
     if (group_wallet_enable_ && group_service_.HasWallet(wallet_id) &&
         send_group_event) {
