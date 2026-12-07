@@ -1864,6 +1864,12 @@ bool NunchukImpl::UpdateTransactionSchedule(const std::string& wallet_id,
   return storage_->UpdateTransactionSchedule(chain_, wallet_id, tx_id, ts);
 }
 
+bool NunchukImpl::SetTransactionBtcPrice(const std::string& wallet_id,
+                                         const std::string& tx_id,
+                                         double btc_usd_price) {
+  return storage_->SetTransactionBtcPrice(chain_, wallet_id, tx_id, btc_usd_price);
+}
+
 void NunchukImpl::CacheMasterSignerXPub(const std::string& mastersigner_id,
                                         std::function<bool(int)> progress) {
   auto mastersigner = GetMasterSigner(mastersigner_id);
