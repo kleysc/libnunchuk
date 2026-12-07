@@ -62,6 +62,7 @@ class NunchukWalletDb : public NunchukDb {
   bool UpdateTransaction(const std::string &raw_tx, int height,
                          time_t blocktime, const std::string &reject_msg);
   bool UpdateTransactionSchedule(const std::string &tx_id, time_t value);
+  bool SetTransactionBtcPrice(const std::string &tx_id, double btc_usd_price);
   bool DeleteTransaction(const std::string &tx_id);
   Transaction CreatePsbt(const std::string &psbt, Amount fee,
                          const std::string &memo, int change_pos,

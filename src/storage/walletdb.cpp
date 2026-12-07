@@ -775,6 +775,41 @@ void NunchukWalletDb::ValidatePsbt(
   GetTransactionFromPartiallySignedTransaction(psbtx, GetWallet(true, true));
 }
 
+bool NunchukWalletDb::SetTransactionBtcPrice(const std::string& tx_id,
+                                             double btc_usd_price) {
+  sqlite3_stmt* select_stmt;
+  std::string select_sql = "SELECT EXTRA FROM VTX WHERE ID = ?;";
+  SQLCHECK(sqlite3_prepare_v2(db_, select_sql.c_str(), -1, &select_stmt, NULL));
+  sqlite3_bind_text(select_stmt, 1, tx_id.c_str(), tx_id.size(), NULL);
+  bool found = false;
+  std::string extra;
+  if (sqlite3_step(select_stmt) == SQLITE_ROW) {
+    found = true;
+    if (auto text = sqlite3_column_text(select_stmt, 0)) {
+      extra = std::string((const char*)text);
+    }
+  }
+  SQLCHECK(sqlite3_finalize(select_stmt));
+  if (!found) return false;
+
+  // Leave malformed EXTRA untouched instead of overwriting its other fields.
+  json extra_json = extra.empty() ? json::object()
+                                  : json::parse(extra, nullptr, false);
+  if (extra_json.is_discarded() || !extra_json.is_object()) return false;
+  extra_json["btc_usd_price"] = btc_usd_price;
+  extra = extra_json.dump();
+
+  sqlite3_stmt* update_stmt;
+  std::string update_sql = "UPDATE VTX SET EXTRA = ?1 WHERE ID = ?2;";
+  SQLCHECK(sqlite3_prepare_v2(db_, update_sql.c_str(), -1, &update_stmt, NULL));
+  sqlite3_bind_text(update_stmt, 1, extra.c_str(), extra.size(), NULL);
+  sqlite3_bind_text(update_stmt, 2, tx_id.c_str(), tx_id.size(), NULL);
+  sqlite3_step(update_stmt);
+  // finalize returns the step's error, if any, so SQLCHECK throws on failure.
+  SQLCHECK(sqlite3_finalize(update_stmt));
+  return true;
+}
+
 Transaction NunchukWalletDb::CreatePsbt(
     const std::string& psbt, Amount fee, const std::string& memo,
     int change_pos, const std::map<std::string, Amount>& outputs,

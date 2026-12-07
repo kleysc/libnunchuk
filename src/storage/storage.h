@@ -169,6 +169,8 @@ class NunchukStorage {
                              const std::string &tx_id, const std::string &memo);
   bool UpdateTransactionSchedule(Chain chain, const std::string &wallet_id,
                                  const std::string &tx_id, time_t value);
+  bool SetTransactionBtcPrice(Chain chain, const std::string &wallet_id,
+                              const std::string &tx_id, double btc_usd_price);
   bool DeleteTransaction(Chain chain, const std::string &wallet_id,
                          const std::string &tx_id);
   Transaction CreatePsbt(Chain chain, const std::string &wallet_id,
