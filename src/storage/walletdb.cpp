@@ -1268,6 +1268,9 @@ void NunchukWalletDb::FillExtra(const std::string& extra,
   if (extra_json["schedule_time"] != nullptr) {
     tx.set_schedule_time(extra_json["schedule_time"]);
   }
+  if (extra_json["btc_usd_price"].is_number()) {
+    tx.set_btc_usd_price(extra_json["btc_usd_price"].get<double>());
+  }
   if (tx.get_status() == TransactionStatus::PENDING_CONFIRMATION &&
       extra_json["replaced_by_txid"] != nullptr) {
     tx.set_status(TransactionStatus::REPLACED);

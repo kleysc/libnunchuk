@@ -1103,11 +1103,12 @@ bool NunchukImpl::ExportTransactionHistory(const std::string& wallet_id,
               return std::make_pair(lhs.get_status(), lhs.get_height()) <
                      std::make_pair(rhs.get_status(), rhs.get_height());
             });
-  value << "txid,fee,amount,height,memo" << std::endl;
+  value << "txid,fee,amount,height,memo,btc_usd_price" << std::endl;
   for (auto&& tx : txs) {
     value << tx.get_txid() << "," << tx.get_fee() << ","
           << ((tx.is_receive() ? 1 : -1) * tx.get_sub_amount()) << ","
-          << tx.get_height() << "," << quoted(tx.get_memo()) << std::endl;
+          << tx.get_height() << "," << quoted(tx.get_memo()) << ","
+          << tx.get_btc_usd_price() << std::endl;
   }
   return storage_->WriteFile(file_path, value.str());
 }
