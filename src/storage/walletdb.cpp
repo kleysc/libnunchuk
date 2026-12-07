@@ -807,6 +807,7 @@ bool NunchukWalletDb::SetTransactionBtcPrice(const std::string& tx_id,
   sqlite3_step(update_stmt);
   // finalize returns the step's error, if any, so SQLCHECK throws on failure.
   SQLCHECK(sqlite3_finalize(update_stmt));
+  txs_cache_[db_file_name_].erase(tx_id);
   return true;
 }
 
